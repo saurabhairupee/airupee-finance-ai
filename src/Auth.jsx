@@ -15,7 +15,7 @@ const C = {
   dim: "#475569",
 };
 
-export default function Auth() {
+export default function Auth({ onBack }) {
   const [mode, setMode] = useState("login"); // "login" | "signup"
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -90,6 +90,12 @@ export default function Auth() {
             {mode === "login" ? "Create an account" : "Log in"}
           </span>
         </div>
+
+        {onBack && (
+          <div style={{ textAlign: "center", marginTop: 12, fontSize: 12 }}>
+            <span onClick={onBack} style={{ color: C.muted, cursor: "pointer" }}>← Continue as guest</span>
+          </div>
+        )}
       </div>
     </div>
   );
