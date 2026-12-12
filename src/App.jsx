@@ -104,6 +104,19 @@ const planRank = { free: 0, payonce: 1, starter: 1, pro: 2, firm: 2 };
 const FILE_TOOLS = ["fraud", "invoice", "contract"];
 const MAX_FILE_MB = 4;
 
+// Guest mode: visitors can try these tools without logging in, up to a small daily limit
+const GUEST_TOOLS = ["chat", "tax"];
+const GUEST_DAILY_LIMIT = 2;
+const GUEST_STORAGE_KEY = "airupee_guest_usage";
+
+// localStorage can throw (private mode, blocked storage) — never let that break the app
+const readGuestUsage = () => {
+  try { return JSON.parse(localStorage.getItem(GUEST_STORAGE_KEY) || "{}"); } catch { return {}; }
+};
+const writeGuestUsage = (obj) => {
+  try { localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(obj)); } catch { /* ignore */ }
+};
+
 const hasAccess = (userPlan, toolMinPlan) => planRank[userPlan] >= planRank[toolMinPlan];
 
 // ── MODEL ROUTING ─────────────────────────────────────────────
@@ -158,12 +171,28 @@ const LockedPanel = ({ tool, onUpgrade }) => {
   );
 };
 
-const UsageBar = ({ userPlan, used, limit }) => {
+const GuestGatePanel = ({ tool, onLogin }) => (
+  <div style={{ padding: 40, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", textAlign: "center" }}>
+    <div style={{ fontSize: 48, marginBottom: 16 }}>{tool.icon}</div>
+    <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>{tool.name}</div>
+    <div style={{ fontSize: 13, color: C.muted, marginBottom: 24, maxWidth: 380 }}>
+      This tool is available with a free account. Sign up in seconds to unlock it, get 4 queries a day, and keep your history.
+    </div>
+    <button onClick={onLogin} style={{
+      padding: "10px 22px", borderRadius: 10, border: "none",
+      background: `linear-gradient(135deg, ${C.accent}, #1d4ed8)`,
+      color: "white", fontWeight: 700, cursor: "pointer", fontSize: 13
+    }}>Log in / Sign up free →</button>
+  </div>
+);
+
+const UsageBar = ({ userPlan, used, limit, isGuest, onLogin }) => {
   if (limit === "Unlimited" || limit === "1 task") return null;
   const pct = Math.min(100, (used / limit) * 100);
   return (
     <div style={{ padding: "10px 24px", background: C.surface, borderBottom: `1px solid ${C.border}`, display: "flex", alignItems: "center", gap: 12 }}>
-      <span style={{ fontSize: 11, color: C.muted, whiteSpace: "nowrap" }}>{used}/{limit} queries today</span>
+      <span style={{ fontSize: 11, color: C.muted, whiteSpace: "nowrap" }}>{used}/{limit} queries today{isGuest ? " (guest)" : ""}</span>
+      {isGuest && <span onClick={onLogin} style={{ fontSize: 11, color: C.accentLight, cursor: "pointer", fontWeight: 700, whiteSpace: "nowrap" }}>Sign up free for 4/day →</span>}
       <div style={{ flex: 1, height: 5, background: C.border, borderRadius: 3, maxWidth: 200 }}>
         <div style={{ height: "100%", width: `${pct}%`, background: pct > 80 ? C.red : C.accent, borderRadius: 3, transition: "width 0.3s" }} />
       </div>
@@ -173,7 +202,7 @@ const UsageBar = ({ userPlan, used, limit }) => {
 };
 
 // ── GENERIC TOOL PANEL ────────────────────────────────────────
-function ToolPanel({ tool, userPlan, onUse, session }) {
+function ToolPanel({ tool, userPlan, onUse, session, blocked, limitPanel }) {
   const [input, setInput] = useState("");
   const [result, setResult] = useState("");
   const [variants, setVariants] = useState(null);
@@ -316,7 +345,7 @@ Be precise with figures, use ₹ for amounts, and keep the tone professional and
 
   const run = async () => {
     const hasMultiFiles = tool.fileSlots && Object.keys(files).length > 0;
-    if ((!input.trim() && !file && !hasMultiFiles) || loading) return;
+    if ((!input.trim() && !file && !hasMultiFiles) || loading || blocked) return;
     setLoading(true);
     onUse();
     setResult("");
@@ -377,6 +406,9 @@ The FIRST variant must be written strictly in the "${tone}" tone the user asked 
       // Clipboard API unavailable — silently ignore, text is still visible to select manually.
     }
   };
+
+  // Out of queries: show the limit screen, but never hide an answer the user just received
+  if (blocked && !loading && !result && !variants) return limitPanel;
 
   return (
     <div style={{ padding: 20, display: "flex", flexDirection: "column", gap: 14, height: "100%", overflowY: "auto" }}>
@@ -485,7 +517,7 @@ The FIRST variant must be written strictly in the "${tone}" tone the user asked 
       <textarea value={input} onChange={e => setInput(e.target.value)} rows={6}
         placeholder={placeholders[tool.id]}
         style={{ width: "100%", padding: 14, borderRadius: 10, border: `1px solid ${C.border}`, background: C.card, color: C.text, fontSize: 13, resize: "vertical", outline: "none", boxSizing: "border-box", fontFamily: tool.id === "invoice" || tool.id === "fraud" || tool.id === "contract" ? "monospace" : "inherit" }} />
-      <button onClick={run} disabled={loading || (!input.trim() && !file && !(tool.fileSlots && Object.keys(files).length > 0))} style={{
+      <button onClick={run} disabled={loading || blocked || (!input.trim() && !file && !(tool.fileSlots && Object.keys(files).length > 0))} style={{
         padding: "12px 24px", borderRadius: 10, border: "none",
         background: loading ? C.dim : `linear-gradient(135deg, ${C.accent}, #1d4ed8)`,
         color: "white", fontWeight: 700, cursor: loading ? "not-allowed" : "pointer", fontSize: 14
@@ -599,6 +631,8 @@ export default function FinanceAIApp() {
   const [usage, setUsage] = useState({});
   const [session, setSession] = useState(undefined); // undefined = checking, null = logged out
   const [profileReady, setProfileReady] = useState(false);
+  const [showAuth, setShowAuth] = useState(false);
+  const isGuest = session === null;
 
   const todayKey = new Date().toDateString();
   const todayISO = new Date().toISOString().slice(0, 10);
@@ -617,9 +651,19 @@ export default function FinanceAIApp() {
     return () => listener.subscription.unsubscribe();
   }, []);
 
-  // Load this user's plan and today's usage once logged in
+  // Logged in → close the login screen. Logged out → go back to the first tool.
   useEffect(() => {
-    if (!session) return;
+    if (session) setShowAuth(false);
+    if (session === null) setActive("chat");
+  }, [session]);
+
+  // Load usage: from Supabase for logged-in users, from this browser for guests
+  useEffect(() => {
+    if (session === undefined) return; // still checking auth
+    if (session === null) {
+      setUsage(readGuestUsage());
+      return;
+    }
     (async () => {
       const { data: profile } = await supabase
         .from("profiles")
@@ -639,7 +683,9 @@ export default function FinanceAIApp() {
     })();
   }, [session]);
 
-  const dailyLimit = userPlan === "free" ? 4 : userPlan === "starter" ? 30 : "Unlimited";
+  const dailyLimit = isGuest
+    ? GUEST_DAILY_LIMIT
+    : userPlan === "free" ? 4 : userPlan === "starter" ? 30 : "Unlimited";
   const usedToday = usage[todayKey] || 0;
 
   const recordUsage = async () => {
@@ -650,10 +696,13 @@ export default function FinanceAIApp() {
         { user_id: session.user.id, date: todayISO, count: newCount },
         { onConflict: "user_id,date" }
       );
+    } else {
+      writeGuestUsage({ [todayKey]: newCount }); // only today's count is kept
     }
   };
 
   const updatePlan = async (p) => {
+    if (!session) { setShowAuth(true); return; }
     setUserPlan(p);
     if (session) {
       await supabase.from("profiles").update({ plan: p }).eq("id", session.user.id);
@@ -665,17 +714,34 @@ export default function FinanceAIApp() {
   const activeTool = TOOLS.find(t => t.id === active);
   const categories = ["Core", "Compliance", "Communication", "Operations", "Reporting", "Planning", "Audit"];
 
+  const isLocked = (t) => !hasAccess(userPlan, t.minPlan) || (isGuest && !GUEST_TOOLS.includes(t.id));
+
   const renderMain = () => {
     if (active === "pricing") {
       return <PricingView userPlan={userPlan} onSelectPlan={(p) => { updatePlan(p); }} />;
     }
     if (!activeTool) return null;
+    if (isGuest && !GUEST_TOOLS.includes(activeTool.id)) {
+      return <GuestGatePanel tool={activeTool} onLogin={() => setShowAuth(true)} />;
+    }
     if (!hasAccess(userPlan, activeTool.minPlan)) {
       return <LockedPanel tool={activeTool} onUpgrade={(p) => updatePlan(p)} />;
     }
-    if (limitReached) {
-      return (
-        <div style={{ padding: 40, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", textAlign: "center" }}>
+    const limitPanel = !limitReached ? null : isGuest ? (
+<div style={{ padding: 40, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", textAlign: "center" }}>
+          <div style={{ fontSize: 48, marginBottom: 16 }}>🎉</div>
+          <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>You've used your {GUEST_DAILY_LIMIT} free guest queries today</div>
+          <div style={{ fontSize: 13, color: C.muted, marginBottom: 24, maxWidth: 380 }}>
+            Create a free account to keep going — 4 queries a day, saved history, and access to the document tools.
+          </div>
+          <button onClick={() => setShowAuth(true)} style={{
+            padding: "10px 22px", borderRadius: 10, border: "none",
+            background: `linear-gradient(135deg, ${C.accent}, #1d4ed8)`,
+            color: "white", fontWeight: 700, cursor: "pointer", fontSize: 13
+          }}>Create free account →</button>
+        </div>
+    ) : (
+<div style={{ padding: 40, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", textAlign: "center" }}>
           <div style={{ fontSize: 48, marginBottom: 16 }}>⏳</div>
           <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>You've used your {dailyLimit} free queries today</div>
           <div style={{ fontSize: 13, color: C.muted, marginBottom: 24, maxWidth: 360 }}>
@@ -686,9 +752,8 @@ export default function FinanceAIApp() {
             <button onClick={() => updatePlan("payonce")} style={{ padding: "10px 22px", borderRadius: 10, border: `1px solid ${C.pink}`, background: "transparent", color: C.pink, fontWeight: 700, cursor: "pointer", fontSize: 13 }}>Buy 1 task — ₹49</button>
           </div>
         </div>
-      );
-    }
-    return <ToolPanel key={activeTool.id} tool={activeTool} userPlan={userPlan} onUse={recordUsage} session={session} />;
+    );
+    return <ToolPanel key={`${activeTool.id}-${session?.user?.id || "guest"}`} tool={activeTool} userPlan={userPlan} onUse={recordUsage} session={session} blocked={limitReached} limitPanel={limitPanel} />;
   };
 
   if (session === undefined || (session && !profileReady)) {
@@ -699,8 +764,8 @@ export default function FinanceAIApp() {
     );
   }
 
-  if (!session) {
-    return <Auth />;
+  if (!session && showAuth) {
+    return <Auth onBack={() => setShowAuth(false)} />;
   }
 
   return (
@@ -733,7 +798,7 @@ export default function FinanceAIApp() {
               <div key={cat}>
                 <div style={{ fontSize: 9, fontWeight: 800, color: C.dim, letterSpacing: 1, padding: "0 8px", marginBottom: 4 }}>{cat.toUpperCase()}</div>
                 {toolsInCat.map(t => {
-                  const locked = !hasAccess(userPlan, t.minPlan);
+                  const locked = isLocked(t);
                   return (
                     <button key={t.id} onClick={() => setActive(t.id)} style={{
                       display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 7, width: "100%",
@@ -758,11 +823,20 @@ export default function FinanceAIApp() {
             background: active === "pricing" ? `${C.green}22` : "transparent", color: C.greenLight,
             cursor: "pointer", fontSize: 12, fontWeight: 700, marginBottom: 8
           }}>💳 Plans & Pricing</button>
-          <div style={{ fontSize: 10, color: C.dim, textAlign: "center", marginBottom: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.user.email}</div>
-          <button onClick={() => supabase.auth.signOut()} style={{
-            width: "100%", padding: "7px 12px", borderRadius: 8, border: `1px solid ${C.border}`,
-            background: "transparent", color: C.muted, cursor: "pointer", fontSize: 11, fontWeight: 600, marginBottom: 8
-          }}>Log out</button>
+          {session ? (
+            <>
+              <div style={{ fontSize: 10, color: C.dim, textAlign: "center", marginBottom: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.user.email}</div>
+              <button onClick={() => supabase.auth.signOut()} style={{
+                width: "100%", padding: "7px 12px", borderRadius: 8, border: `1px solid ${C.border}`,
+                background: "transparent", color: C.muted, cursor: "pointer", fontSize: 11, fontWeight: 600, marginBottom: 8
+              }}>Log out</button>
+            </>
+          ) : (
+            <button onClick={() => setShowAuth(true)} style={{
+              width: "100%", padding: "8px 12px", borderRadius: 8, border: `1px solid ${C.accent}`,
+              background: `${C.accent}18`, color: C.accentLight, cursor: "pointer", fontSize: 12, fontWeight: 700, marginBottom: 8
+            }}>Log in / Sign up free</button>
+          )}
           <div style={{ fontSize: 9, color: C.dim, textAlign: "center" }}>AIRupee.in · v2.0</div>
         </div>
       </div>
@@ -778,12 +852,12 @@ export default function FinanceAIApp() {
           <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 6, background: `${PLANS[userPlan].color}18`, border: `1px solid ${PLANS[userPlan].color}40`, padding: "4px 10px", borderRadius: 16 }}>
               <div style={{ width: 6, height: 6, borderRadius: "50%", background: PLANS[userPlan].color }} />
-              <span style={{ fontSize: 11, color: PLANS[userPlan].color, fontWeight: 700 }}>{PLANS[userPlan].name}</span>
+              <span style={{ fontSize: 11, color: PLANS[userPlan].color, fontWeight: 700 }}>{isGuest ? "GUEST" : PLANS[userPlan].name}</span>
             </div>
           </div>
         </div>
 
-        {active !== "pricing" && <UsageBar userPlan={userPlan} used={usedToday} limit={dailyLimit} />}
+        {active !== "pricing" && <UsageBar userPlan={userPlan} used={usedToday} limit={dailyLimit} isGuest={isGuest} onLogin={() => setShowAuth(true)} />}
 
         <div style={{ flex: 1, overflow: "hidden" }}>
           {renderMain()}
