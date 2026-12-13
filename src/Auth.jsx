@@ -1,19 +1,8 @@
 import { useState } from "react";
 import { supabase } from "./supabaseClient";
+import { C } from "./theme";
 
-const C = {
-  bg: "#060d1f",
-  surface: "#0d1729",
-  card: "#111f35",
-  border: "#1e3a5f",
-  accent: "#3b82f6",
-  accentLight: "#60a5fa",
-  green: "#10b981",
-  red: "#ef4444",
-  text: "#f1f5f9",
-  muted: "#94a3b8",
-  dim: "#475569",
-};
+
 
 export default function Auth({ onBack }) {
   const [mode, setMode] = useState("login"); // "login" | "signup"
@@ -48,7 +37,7 @@ export default function Auth({ onBack }) {
     }}>
       <div style={{ width: 380, padding: 32, background: C.surface, border: `1px solid ${C.border}`, borderRadius: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 24 }}>
-          <div style={{ width: 36, height: 36, borderRadius: 10, background: `linear-gradient(135deg, ${C.accent}, #1d4ed8)`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 17 }}>₹</div>
+          <div style={{ width: 36, height: 36, borderRadius: 10, background: `linear-gradient(135deg, ${C.accent}, #105139)`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 17 }}>₹</div>
           <div>
             <div style={{ fontWeight: 800, fontSize: 16 }}>AIRupee Finance AI</div>
             <div style={{ fontSize: 11, color: C.muted }}>{mode === "login" ? "Log in to continue" : "Create your account"}</div>
@@ -74,7 +63,7 @@ export default function Auth({ onBack }) {
 
           <button type="submit" disabled={loading} style={{
             padding: "12px 20px", borderRadius: 10, border: "none", marginTop: 4,
-            background: loading ? C.dim : `linear-gradient(135deg, ${C.accent}, #1d4ed8)`,
+            background: loading ? C.dim : `linear-gradient(135deg, ${C.accent}, #105139)`,
             color: "white", fontWeight: 700, cursor: loading ? "not-allowed" : "pointer", fontSize: 14,
           }}>
             {loading ? "Please wait..." : mode === "login" ? "Log In" : "Sign Up"}
