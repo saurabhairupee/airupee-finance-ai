@@ -3,7 +3,7 @@ import { supabase } from "./supabaseClient";
 import Auth from "./Auth";
 import { C } from "./theme";
 import { SAMPLE_QUERIES, SAMPLE_BLURBS, EXAMPLE_RESULTS } from "./examples";
-import { SAMPLE_FILES } from "./samplePdfs";
+import { SAMPLE_FILES } from "./SamplePdfs";
 
 // Page-level reset (runs once): no default browser margin, themed background, so the app fills the screen
 if (typeof document !== "undefined" && !document.getElementById("airupee-base-style")) {
