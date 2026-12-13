@@ -1,33 +1,25 @@
 import { useState, useEffect } from "react";
 import { supabase } from "./supabaseClient";
 import Auth from "./Auth";
+import { C } from "./theme";
 import { SAMPLE_QUERIES, SAMPLE_BLURBS, EXAMPLE_RESULTS } from "./examples";
 import { SAMPLE_FILES } from "./samplePdfs";
 
-const C = {
-  bg: "#060d1f",
-  surface: "#0d1729",
-  card: "#111f35",
-  cardHover: "#162540",
-  border: "#1e3a5f",
-  accent: "#3b82f6",
-  accentLight: "#60a5fa",
-  green: "#10b981",
-  greenLight: "#34d399",
-  amber: "#f59e0b",
-  red: "#ef4444",
-  purple: "#8b5cf6",
-  pink: "#ec4899",
-  text: "#f1f5f9",
-  muted: "#94a3b8",
-  dim: "#475569",
-};
+// Page-level reset (runs once): no default browser margin, themed background, so the app fills the screen
+if (typeof document !== "undefined" && !document.getElementById("airupee-base-style")) {
+  const el = document.createElement("style");
+  el.id = "airupee-base-style";
+  el.textContent = `html, body, #root { margin: 0; height: 100%; background: ${C.bg}; }`;
+  document.head.appendChild(el);
+}
+
+
 
 // ── PLANS ──────────────────────────────────────────────────────
 const PLANS = {
-  free: { id: "free", name: "FREE", color: C.muted, model: "Gemini Flash", queriesPerDay: 2 },
+  free: { id: "free", name: "FREE", color: C.muted, model: "Gemini Flash", queriesPerDay: 4 },
   payonce: { id: "payonce", name: "PAY-ONCE", color: C.pink, model: "Gemini Flash", queriesPerDay: "1 task" },
-  starter: { id: "starter", name: "STARTER", color: C.accent, model: "Gemini Flash", queriesPerDay: 30 },
+  starter: { id: "starter", name: "STARTER", color: C.blue, model: "Gemini Flash", queriesPerDay: 30 },
   pro: { id: "pro", name: "PRO", color: C.green, model: "Claude Sonnet", queriesPerDay: "Unlimited" },
   firm: { id: "firm", name: "CA FIRM", color: C.purple, model: "Claude Sonnet", queriesPerDay: "Unlimited" },
 };
@@ -186,7 +178,7 @@ const GuestGatePanel = ({ tool, onLogin }) => (
     </div>
     <button onClick={onLogin} style={{
       padding: "10px 22px", borderRadius: 10, border: "none",
-      background: `linear-gradient(135deg, ${C.accent}, #1d4ed8)`,
+      background: `linear-gradient(135deg, ${C.accent}, #105139)`,
       color: "white", fontWeight: 700, cursor: "pointer", fontSize: 13
     }}>Log in / Sign up free →</button>
   </div>
@@ -208,10 +200,19 @@ const UsageBar = ({ userPlan, used, limit, isGuest, onLogin }) => {
 };
 
 // ── GENERIC TOOL PANEL ────────────────────────────────────────
-function ToolPanel({ tool, userPlan, onUse, session, blocked, limitPanel }) {
-  const [input, setInput] = useState("");
-  const [result, setResult] = useState("");
-  const [variants, setVariants] = useState(null);
+function ToolPanel({ tool, userPlan, onUse, session, blocked, limitPanel, initial, onSaved }) {
+  // When opened from the sidebar history, start with that saved question and answer on screen
+  let initVariants = null, initResult = "";
+  if (initial) {
+    try { const parsed = JSON.parse(initial.output); if (Array.isArray(parsed)) initVariants = parsed; } catch { /* plain text */ }
+    if (!initVariants) initResult = initial.output || "";
+  }
+  const hasFiles = FILE_TOOLS.includes(tool.id) || !!tool.fileSlots;
+  const initInput = initial ? (hasFiles ? (initial.input || "").replace(/^\[[^\]]*\]\s*/, "") : (initial.input || "")) : "";
+
+  const [input, setInput] = useState(initInput);
+  const [result, setResult] = useState(initResult);
+  const [variants, setVariants] = useState(initVariants);
   const [activeVariant, setActiveVariant] = useState(0);
   const [copied, setCopied] = useState(false);
   const [tone, setTone] = useState("Formal");
@@ -219,28 +220,9 @@ function ToolPanel({ tool, userPlan, onUse, session, blocked, limitPanel }) {
   const [files, setFiles] = useState({}); // { [slotLabel]: { name, mediaType, data, sizeMB } } — for multi-file tools
   const [fileError, setFileError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [history, setHistory] = useState([]);
-  const [showHistory, setShowHistory] = useState(false);
   const [isExample, setIsExample] = useState(false); // true while a pre-written sample result is on screen
 
   const TONES = ["Formal", "Casual", "Friendly", "Urgent", "Firm"];
-
-  // Load this user's last 10 Q&A for this specific tool
-  useEffect(() => {
-    if (!session) return;
-    (async () => {
-      try {
-        const { data } = await supabase
-          .from("chat_history")
-          .select("id, input, output, created_at")
-          .eq("user_id", session.user.id)
-          .eq("tool_id", tool.id)
-          .order("created_at", { ascending: false })
-          .limit(10);
-        setHistory(data || []);
-      } catch { /* history is optional — never break the tool if it can't load */ }
-    })();
-  }, [session, tool.id]);
 
   const saveToHistory = async (savedInput, savedOutput) => {
     if (!session) return;
@@ -250,7 +232,7 @@ function ToolPanel({ tool, userPlan, onUse, session, blocked, limitPanel }) {
         .insert({ user_id: session.user.id, tool_id: tool.id, input: savedInput, output: savedOutput })
         .select("id, input, output, created_at")
         .single();
-      if (data) setHistory(prev => [data, ...prev].slice(0, 10));
+      if (data && onSaved) onSaved(data);
     } catch { /* saving history is best-effort — the answer is already on screen */ }
   };
 
@@ -462,40 +444,9 @@ The FIRST variant must be written strictly in the "${tone}" tone the user asked 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <span style={{ fontSize: 11, color: C.muted }}>Powered by <strong style={{ color: C.accentLight }}>{PLANS[userPlan]?.model}</strong></span>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          {history.length > 0 && (
-            <button onClick={() => setShowHistory(s => !s)} style={{
-              fontSize: 10, background: showHistory ? `${C.accent}33` : "transparent",
-              border: `1px solid ${C.border}`, color: C.muted, padding: "3px 10px",
-              borderRadius: 10, cursor: "pointer", fontWeight: 700,
-            }}>🕘 Recent ({history.length})</button>
-          )}
           <span style={{ fontSize: 10, background: `${C.purple}22`, color: C.purple, padding: "3px 10px", borderRadius: 10 }}>{tool.category}</span>
         </div>
       </div>
-
-      {showHistory && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 220, overflowY: "auto", background: C.surface, border: `1px solid ${C.border}`, borderRadius: 10, padding: 10 }}>
-          {history.map(h => (
-            <div key={h.id} onClick={() => {
-              setInput(h.input || "");
-              setIsExample(false);
-              setShowHistory(false);
-              try {
-                const parsed = JSON.parse(h.output);
-                if (Array.isArray(parsed)) { setVariants(parsed); setActiveVariant(0); setResult(""); return; }
-              } catch { /* not JSON, treat as plain text */ }
-              setVariants(null);
-              setResult(h.output || "");
-            }} style={{
-              padding: "8px 10px", borderRadius: 8, cursor: "pointer", fontSize: 11.5,
-              background: C.card, border: `1px solid ${C.border}`,
-            }}>
-              <div style={{ color: C.text, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{h.input || "(no input)"}</div>
-              <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>{new Date(h.created_at).toLocaleString()}</div>
-            </div>
-          ))}
-        </div>
-      )}
 
       {sampleQueries.length > 0 && (
         <div>
@@ -601,10 +552,10 @@ The FIRST variant must be written strictly in the "${tone}" tone the user asked 
       )}
       <textarea value={input} onChange={e => setInput(e.target.value)} rows={6}
         placeholder={placeholders[tool.id]}
-        style={{ width: "100%", padding: 14, borderRadius: 10, border: `1px solid ${C.border}`, background: C.card, color: C.text, fontSize: 13, resize: "vertical", outline: "none", boxSizing: "border-box", fontFamily: tool.id === "invoice" || tool.id === "fraud" || tool.id === "contract" ? "monospace" : "inherit" }} />
+        style={{ width: "100%", padding: 14, borderRadius: 10, border: `1px solid ${C.border}`, background: C.card, color: C.text, fontSize: 13, resize: "vertical", outline: "none", boxSizing: "border-box", flexShrink: 0, minHeight: 110, fontFamily: tool.id === "invoice" || tool.id === "fraud" || tool.id === "contract" ? "monospace" : "inherit" }} />
       <button onClick={run} disabled={loading || blocked || (!input.trim() && !file && !(tool.fileSlots && Object.keys(files).length > 0))} style={{
         padding: "12px 24px", borderRadius: 10, border: "none",
-        background: loading ? C.dim : `linear-gradient(135deg, ${C.accent}, #1d4ed8)`,
+        background: loading ? C.dim : `linear-gradient(135deg, ${C.accent}, #105139)`,
         color: "white", fontWeight: 700, cursor: loading ? "not-allowed" : "pointer", fontSize: 14
       }}>{loading ? "Working..." : `${tool.icon} ${tool.name}`}</button>
       {loading && <Spinner label={tool.id === "email" ? "Drafting a few approaches..." : "AI is thinking..."} />}
@@ -626,7 +577,7 @@ The FIRST variant must be written strictly in the "${tone}" tone the user asked 
               }}>{v.label}</button>
             ))}
           </div>
-          <div style={{ background: C.card, border: `1px solid ${C.green}`, borderRadius: 12, padding: 18 }}>
+          <div style={{ background: C.card, border: `1px solid ${C.border}`, borderLeft: `4px solid ${C.accent}`, borderRadius: 12, padding: 18 }}>
             {variants[activeVariant].subject && (
               <div style={{ fontSize: 12, color: C.muted, marginBottom: 10, paddingBottom: 10, borderBottom: `1px solid ${C.border}` }}>
                 <strong style={{ color: C.text }}>Subject:</strong> {variants[activeVariant].subject}
@@ -635,7 +586,7 @@ The FIRST variant must be written strictly in the "${tone}" tone the user asked 
             <pre style={{ color: C.text, fontSize: 13, whiteSpace: "pre-wrap", lineHeight: 1.7, margin: 0, fontFamily: "inherit" }}>{variants[activeVariant].body}</pre>
             <button onClick={() => copyVariant(variants[activeVariant])} style={{
               marginTop: 14, padding: "8px 18px", borderRadius: 8, border: "none", cursor: "pointer",
-              background: copied ? C.green : `linear-gradient(135deg, ${C.accent}, #1d4ed8)`,
+              background: copied ? C.green : `linear-gradient(135deg, ${C.accent}, #105139)`,
               color: "white", fontWeight: 700, fontSize: 12,
             }}>{copied ? "✓ Copied" : "Copy this draft"}</button>
           </div>
@@ -643,7 +594,7 @@ The FIRST variant must be written strictly in the "${tone}" tone the user asked 
       )}
 
       {!variants && result && (
-        <div style={{ background: C.card, border: `1px solid ${C.green}`, borderRadius: 12, padding: 18 }}>
+        <div style={{ background: C.card, border: `1px solid ${C.border}`, borderLeft: `4px solid ${C.accent}`, borderRadius: 12, padding: 18 }}>
           <pre style={{ color: C.text, fontSize: 13, whiteSpace: "pre-wrap", lineHeight: 1.7, margin: 0, fontFamily: "inherit" }}>{result}</pre>
         </div>
       )}
@@ -673,7 +624,7 @@ function HistoryEntryBody({ row }) {
   return <pre style={pre}>{row.output}</pre>;
 }
 
-function HistoryView({ session, onOpenTool }) {
+function HistoryView({ session, onOpenEntry, onDeleted }) {
   const [rows, setRows] = useState(null); // null = still loading
   const [loadError, setLoadError] = useState(false);
   const [query, setQuery] = useState("");
@@ -709,6 +660,7 @@ function HistoryView({ session, onOpenTool }) {
       const { error } = await supabase.from("chat_history").delete().eq("id", id);
       if (error) throw error;
       setRows(r => r.filter(x => x.id !== id));
+      if (onDeleted) onDeleted(id);
       setConfirmId(null);
       if (openId === id) setOpenId(null);
     } catch { setDeleteError(true); }
@@ -768,7 +720,7 @@ function HistoryView({ session, onOpenTool }) {
             <div onClick={() => setOpenId(open ? null : r.id)} style={{ padding: "10px 14px", cursor: "pointer", display: "flex", gap: 10, alignItems: "center" }}>
               <span style={{ fontSize: 18 }}>{meta.icon}</span>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 12.5, color: C.text, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.input || "(no input)"}</div>
+                <div style={{ fontSize: 12.5, color: C.text, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{historyTitle(r)}</div>
                 <div style={{ fontSize: 10.5, color: C.dim, marginTop: 2 }}>{meta.name} · {new Date(r.created_at).toLocaleString()}</div>
               </div>
               <span style={{ fontSize: 11, color: C.muted }}>{open ? "▲" : "▼"}</span>
@@ -781,7 +733,7 @@ function HistoryView({ session, onOpenTool }) {
                 <HistoryEntryBody row={r} />
                 <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
                   <button onClick={() => copyAnswer(r)} style={smallBtn(C.green)}>{copiedId === r.id ? "✓ Copied" : "Copy answer"}</button>
-                  <button onClick={() => onOpenTool(r.tool_id)} style={smallBtn(C.accentLight)}>Open {meta.name.replace(/^Get (Your )?/, "")}</button>
+                  <button onClick={() => onOpenEntry(r)} style={smallBtn(C.accentLight)}>Open in {meta.name.replace(/^Get (Your )?/, "")}</button>
                   {confirmId === r.id
                     ? <>
                         <button onClick={() => remove(r.id)} style={smallBtn(C.red)}>Yes, delete</button>
@@ -820,7 +772,7 @@ function PricingView({ userPlan, onSelectPlan }) {
               <span style={{ fontSize: 24, fontWeight: 900, color: plan.color }}>{plan.price}</span>
               <span style={{ fontSize: 11, color: C.muted }}>{plan.period}</span>
             </div>
-            <div style={{ fontSize: 10, color: C.muted, marginBottom: 3 }}>🛠️ {plan.tools}/10 tools</div>
+            <div style={{ fontSize: 10, color: C.muted, marginBottom: 3 }}>🛠️ {plan.id === "payonce" ? TOOLS.length : TOOLS.filter(t => planRank[plan.id] >= planRank[t.minPlan]).length}/{TOOLS.length} tools</div>
             <div style={{ fontSize: 10, color: C.muted, marginBottom: 3 }}>⚡ {plan.queriesPerDay} {typeof plan.queriesPerDay === "number" ? "queries/day" : ""}</div>
             <div style={{ fontSize: 10, color: C.dim }}>🤖 {plan.model}</div>
             {userPlan === plan.id && <div style={{ marginTop: 10, fontSize: 11, color: plan.color, fontWeight: 700 }}>✓ Current Plan</div>}
@@ -861,6 +813,96 @@ function PricingView({ userPlan, onSelectPlan }) {
 }
 
 // ── MAIN APP ──────────────────────────────────────────────────
+// ---------- Sidebar history (sits under the tool menu) ----------
+const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+const dayGroup = (iso) => {
+  const diff = Math.round((startOfDay(new Date()) - startOfDay(new Date(iso))) / 86400000);
+  if (diff <= 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  if (diff <= 7) return "Previous 7 days";
+  return "Older";
+};
+const timeAgo = (iso) => {
+  const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${mins}m ago`;
+  if (mins < 1440) return `${Math.floor(mins / 60)}h ago`;
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+};
+const toolMetaFor = (id) => TOOLS.find(t => t.id === id) || { icon: "💬", name: id };
+const shortToolName = (name) => name.replace(/^Get (Your )?/, "");
+// File tools save their input as "[File: name] question" — show something readable
+const historyTitle = (row) => {
+  const m = (row.input || "").match(/^\[(.*?)\]\s*(.*)$/s);
+  if (!m) return row.input || "(no input)";
+  return m[2].trim() || `📎 ${m[1].replace(/^File:\s*/, "")}`;
+};
+
+function RecentSidebar({ session, recent, loaded, activeId, onOpen, onViewAll, onLogin }) {
+  const [q, setQ] = useState("");
+  const wrap = { flex: "1 1 0", minHeight: 170, display: "flex", flexDirection: "column", borderTop: `1px solid ${C.border}` };
+  const label = { fontSize: 9, fontWeight: 800, color: C.dim, letterSpacing: 1 };
+
+  if (!session) {
+    return (
+      <div style={{ flex: "0 0 auto", borderTop: `1px solid ${C.border}`, padding: "12px 12px" }}>
+        <div style={label}>RECENT</div>
+        <div style={{ fontSize: 11.5, color: C.muted, lineHeight: 1.5, marginTop: 6 }}>
+          <span onClick={onLogin} style={{ color: C.accentLight, fontWeight: 700, cursor: "pointer" }}>Log in</span> to save your searches and find them here later.
+        </div>
+      </div>
+    );
+  }
+
+  const needle = q.trim().toLowerCase();
+  const shown = recent.filter(r => !needle || historyTitle(r).toLowerCase().includes(needle) || (r.output || "").toLowerCase().includes(needle));
+  const groups = ["Today", "Yesterday", "Previous 7 days", "Older"]
+    .map(g => ({ g, rows: shown.filter(r => dayGroup(r.created_at) === g) }))
+    .filter(x => x.rows.length);
+
+  return (
+    <div style={wrap}>
+      <div style={{ padding: "10px 12px 6px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <span style={label}>RECENT</span>
+        <span onClick={onViewAll} style={{ fontSize: 10.5, color: C.accentLight, cursor: "pointer", fontWeight: 700 }}>View all →</span>
+      </div>
+      <div style={{ padding: "0 10px 8px" }}>
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search your history…" aria-label="Search your history"
+          style={{ width: "100%", boxSizing: "border-box", padding: "7px 10px", borderRadius: 8, border: `1px solid ${C.border}`, background: C.card, color: C.text, fontSize: 11.5, outline: "none" }} />
+      </div>
+      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "0 8px 8px" }}>
+        {!loaded && <div style={{ fontSize: 11.5, color: C.dim, padding: "8px 6px" }}>Loading…</div>}
+        {loaded && recent.length === 0 && (
+          <div style={{ fontSize: 11.5, color: C.dim, padding: "8px 6px", lineHeight: 1.5 }}>Nothing yet. Ask a question in any tool and it will show up here.</div>
+        )}
+        {loaded && recent.length > 0 && shown.length === 0 && <div style={{ fontSize: 11.5, color: C.dim, padding: "8px 6px" }}>No matches.</div>}
+        {groups.map(({ g, rows }) => (
+          <div key={g} style={{ marginBottom: 6 }}>
+            <div style={{ ...label, padding: "6px 6px 4px" }}>{g.toUpperCase()}</div>
+            {rows.map(r => {
+              const meta = toolMetaFor(r.tool_id);
+              const on = activeId === r.id;
+              return (
+                <button key={r.id} onClick={() => onOpen(r)} title={historyTitle(r)} style={{
+                  display: "flex", alignItems: "flex-start", gap: 8, width: "100%", textAlign: "left", cursor: "pointer",
+                  padding: "7px 8px", borderRadius: 8, border: "none",
+                  background: on ? C.tint : "transparent", borderLeft: on ? `3px solid ${C.accent}` : "3px solid transparent",
+                }}>
+                  <span style={{ fontSize: 13, lineHeight: "18px" }}>{meta.icon}</span>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span style={{ display: "block", fontSize: 12, fontWeight: on ? 700 : 500, color: on ? C.accentLight : C.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{historyTitle(r)}</span>
+                    <span style={{ display: "block", fontSize: 10, color: C.dim, marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{shortToolName(meta.name)} · {timeAgo(r.created_at)}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function FinanceAIApp() {
   const [active, setActive] = useState("chat");
   const [userPlan, setUserPlan] = useState("free");
@@ -868,6 +910,9 @@ export default function FinanceAIApp() {
   const [session, setSession] = useState(undefined); // undefined = checking, null = logged out
   const [profileReady, setProfileReady] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
+  const [recent, setRecent] = useState([]);          // newest first, last 50 searches
+  const [recentLoaded, setRecentLoaded] = useState(false);
+  const [entry, setEntry] = useState(null);            // a saved search opened from the sidebar
   const [accountError, setAccountError] = useState(false); // true when Supabase couldn't be reached
   const isGuest = session === null;
 
@@ -895,6 +940,28 @@ export default function FinanceAIApp() {
     if (session) setShowAuth(false);
     if (session === null) setActive("chat");
   }, [session]);
+
+  // Sidebar history: last 50 searches for the logged-in user
+  useEffect(() => {
+    if (!session) { setRecent([]); setRecentLoaded(false); setEntry(null); return; }
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data, error } = await withTimeout(
+          supabase.from("chat_history").select("id, tool_id, input, output, created_at")
+            .eq("user_id", session.user.id).order("created_at", { ascending: false }).limit(50), 8000);
+        if (error) throw error;
+        if (!cancelled) setRecent(data || []);
+      } catch { /* history is optional — the app works without it */ }
+      finally { if (!cancelled) setRecentLoaded(true); }
+    })();
+    return () => { cancelled = true; };
+  }, [session]);
+
+  const addRecent = (row) => setRecent(prev => [row, ...prev.filter(r => r.id !== row.id)].slice(0, 50));
+  const removeRecent = (id) => { setRecent(prev => prev.filter(r => r.id !== id)); setEntry(e => (e && e.id === id ? null : e)); };
+  const openEntry = (row) => { setEntry(row); setActive(row.tool_id); };
+  const selectTool = (id) => { setEntry(null); setActive(id); };
 
   // Load usage: from Supabase for logged-in users, from this browser for guests
   useEffect(() => {
@@ -958,7 +1025,7 @@ export default function FinanceAIApp() {
   const renderMain = () => {
     if (active === "history") {
       return session
-        ? <HistoryView key={session.user.id} session={session} onOpenTool={setActive} />
+        ? <HistoryView key={session.user.id} session={session} onOpenEntry={openEntry} onDeleted={removeRecent} />
         : <GuestGatePanel tool={{ icon: "🕘", name: "My History" }} onLogin={() => setShowAuth(true)} />;
     }
     if (active === "pricing") {
@@ -980,7 +1047,7 @@ export default function FinanceAIApp() {
           </div>
           <button onClick={() => setShowAuth(true)} style={{
             padding: "10px 22px", borderRadius: 10, border: "none",
-            background: `linear-gradient(135deg, ${C.accent}, #1d4ed8)`,
+            background: `linear-gradient(135deg, ${C.accent}, #105139)`,
             color: "white", fontWeight: 700, cursor: "pointer", fontSize: 13
           }}>Create free account →</button>
         </div>
@@ -992,12 +1059,12 @@ export default function FinanceAIApp() {
             Upgrade to Pro for unlimited access, or grab a ₹49 single-task pack right now.
           </div>
           <div style={{ display: "flex", gap: 10 }}>
-            <button onClick={() => updatePlan("pro")} style={{ padding: "10px 22px", borderRadius: 10, border: "none", background: `linear-gradient(135deg, ${C.green}, #059669)`, color: "white", fontWeight: 700, cursor: "pointer", fontSize: 13 }}>Upgrade to Pro — ₹199/mo →</button>
+            <button onClick={() => updatePlan("pro")} style={{ padding: "10px 22px", borderRadius: 10, border: "none", background: `linear-gradient(135deg, ${C.green}, #176b3a)`, color: "white", fontWeight: 700, cursor: "pointer", fontSize: 13 }}>Upgrade to Pro — ₹199/mo →</button>
             <button onClick={() => updatePlan("payonce")} style={{ padding: "10px 22px", borderRadius: 10, border: `1px solid ${C.pink}`, background: "transparent", color: C.pink, fontWeight: 700, cursor: "pointer", fontSize: 13 }}>Buy 1 task — ₹49</button>
           </div>
         </div>
     );
-    return <ToolPanel key={`${activeTool.id}-${session?.user?.id || "guest"}`} tool={activeTool} userPlan={userPlan} onUse={recordUsage} session={session} blocked={limitReached} limitPanel={limitPanel} />;
+    return <ToolPanel key={`${activeTool.id}-${session?.user?.id || "guest"}-${entry?.id || "new"}`} tool={activeTool} userPlan={userPlan} onUse={recordUsage} session={session} blocked={limitReached} limitPanel={limitPanel} initial={entry && entry.tool_id === activeTool.id ? entry : null} onSaved={addRecent} />;
   };
 
   if (session === undefined || (session && !profileReady)) {
@@ -1023,30 +1090,30 @@ export default function FinanceAIApp() {
       `}</style>
 
       {/* SIDEBAR */}
-      <div style={{ width: 230, background: C.surface, borderRight: `1px solid ${C.border}`, display: "flex", flexDirection: "column", flexShrink: 0 }}>
+      <div style={{ width: 262, background: C.surface, borderRight: `1px solid ${C.border}`, display: "flex", flexDirection: "column", flexShrink: 0 }}>
         <div style={{ padding: "18px 16px", borderBottom: `1px solid ${C.border}` }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <div style={{ width: 32, height: 32, borderRadius: 9, background: `linear-gradient(135deg, ${C.accent}, #1d4ed8)`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 15 }}>₹</div>
+            <div style={{ width: 32, height: 32, borderRadius: 9, background: `linear-gradient(135deg, ${C.accent}, #105139)`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 15 }}>₹</div>
             <div>
               <div style={{ fontWeight: 800, fontSize: 15, letterSpacing: -0.5 }}>AIRupee Finance AI</div>
-              <div style={{ fontSize: 9, color: C.muted }}>10 tools · Gemini + Claude</div>
+              <div style={{ fontSize: 9, color: C.muted }}>{TOOLS.length} tools · Gemini + Claude</div>
             </div>
           </div>
         </div>
 
-        <nav style={{ flex: 1, padding: "10px 8px", display: "flex", flexDirection: "column", gap: 10, overflowY: "auto" }}>
+        <nav style={{ flex: "0 1 auto", minHeight: 120, padding: "8px 8px", display: "flex", flexDirection: "column", gap: 6, overflowY: "auto" }}>
           {categories.map(cat => {
             const toolsInCat = TOOLS.filter(t => t.category === cat);
             if (toolsInCat.length === 0) return null;
             return (
               <div key={cat}>
-                <div style={{ fontSize: 9, fontWeight: 800, color: C.dim, letterSpacing: 1, padding: "0 8px", marginBottom: 4 }}>{cat.toUpperCase()}</div>
+                <div style={{ fontSize: 9, fontWeight: 800, color: C.dim, letterSpacing: 1, padding: "0 8px", marginBottom: 2 }}>{cat.toUpperCase()}</div>
                 {toolsInCat.map(t => {
                   const locked = isLocked(t);
                   return (
-                    <button key={t.id} onClick={() => setActive(t.id)} style={{
-                      display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 7, width: "100%",
-                      border: "none", background: active === t.id ? `${C.accent}22` : "transparent",
+                    <button key={t.id} onClick={() => selectTool(t.id)} style={{
+                      display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", borderRadius: 8, width: "100%",
+                      border: "none", background: active === t.id && !entry ? C.tint : "transparent",
                       color: active === t.id ? C.accentLight : locked ? C.dim : C.muted, cursor: "pointer", textAlign: "left",
                       borderLeft: active === t.id ? `3px solid ${C.accent}` : "3px solid transparent",
                     }}>
@@ -1061,32 +1128,29 @@ export default function FinanceAIApp() {
           })}
         </nav>
 
-        <div style={{ padding: "10px 8px", borderTop: `1px solid ${C.border}` }}>
-          <button onClick={() => setActive("history")} style={{
-            width: "100%", padding: "9px 12px", borderRadius: 8, border: `1px solid ${C.accent}`,
-            background: active === "history" ? `${C.accent}22` : "transparent", color: C.accentLight,
-            cursor: "pointer", fontSize: 12, fontWeight: 700, marginBottom: 8
-          }}>🕘 My History</button>
+        <RecentSidebar session={session} recent={recent} loaded={recentLoaded} activeId={entry?.id}
+          onOpen={openEntry} onViewAll={() => { setEntry(null); setActive("history"); }} onLogin={() => setShowAuth(true)} />
+
+        <div style={{ padding: "8px", borderTop: `1px solid ${C.border}`, marginTop: "auto" }}>
           <button onClick={() => setActive("pricing")} style={{
-            width: "100%", padding: "9px 12px", borderRadius: 8, border: `1px solid ${C.green}`,
+            width: "100%", padding: "7px 12px", borderRadius: 8, border: `1px solid ${C.green}`,
             background: active === "pricing" ? `${C.green}22` : "transparent", color: C.greenLight,
-            cursor: "pointer", fontSize: 12, fontWeight: 700, marginBottom: 8
+            cursor: "pointer", fontSize: 12, fontWeight: 700, marginBottom: 6
           }}>💳 Plans & Pricing</button>
           {session ? (
-            <>
-              <div style={{ fontSize: 10, color: C.dim, textAlign: "center", marginBottom: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.user.email}</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span title={session.user.email} style={{ flex: 1, minWidth: 0, fontSize: 10.5, color: C.dim, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.user.email}</span>
               <button onClick={() => supabase.auth.signOut()} style={{
-                width: "100%", padding: "7px 12px", borderRadius: 8, border: `1px solid ${C.border}`,
-                background: "transparent", color: C.muted, cursor: "pointer", fontSize: 11, fontWeight: 600, marginBottom: 8
+                padding: "4px 10px", borderRadius: 7, border: `1px solid ${C.border}`,
+                background: "transparent", color: C.muted, cursor: "pointer", fontSize: 11, fontWeight: 600
               }}>Log out</button>
-            </>
+            </div>
           ) : (
             <button onClick={() => setShowAuth(true)} style={{
-              width: "100%", padding: "8px 12px", borderRadius: 8, border: `1px solid ${C.accent}`,
-              background: `${C.accent}18`, color: C.accentLight, cursor: "pointer", fontSize: 12, fontWeight: 700, marginBottom: 8
+              width: "100%", padding: "7px 12px", borderRadius: 8, border: `1px solid ${C.accent}`,
+              background: `${C.accent}18`, color: C.accentLight, cursor: "pointer", fontSize: 12, fontWeight: 700
             }}>Log in / Sign up free</button>
           )}
-          <div style={{ fontSize: 9, color: C.dim, textAlign: "center" }}>AIRupee.in · v2.0</div>
         </div>
       </div>
 
