@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { supabase } from "./supabaseClient";
 import Auth from "./Auth";
+import { SAMPLE_QUERIES, SAMPLE_BLURBS, EXAMPLE_RESULTS } from "./examples";
+import { SAMPLE_FILES } from "./samplePdfs";
 
 const C = {
   bg: "#060d1f",
@@ -109,6 +111,10 @@ const GUEST_TOOLS = ["chat", "tax"];
 const GUEST_DAILY_LIMIT = 2;
 const GUEST_STORAGE_KEY = "airupee_guest_usage";
 
+// Never wait forever on the network: reject if a promise takes longer than `ms`
+const withTimeout = (promise, ms) =>
+  Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), ms))]);
+
 // localStorage can throw (private mode, blocked storage) — never let that break the app
 const readGuestUsage = () => {
   try { return JSON.parse(localStorage.getItem(GUEST_STORAGE_KEY) || "{}"); } catch { return {}; }
@@ -215,6 +221,7 @@ function ToolPanel({ tool, userPlan, onUse, session, blocked, limitPanel }) {
   const [loading, setLoading] = useState(false);
   const [history, setHistory] = useState([]);
   const [showHistory, setShowHistory] = useState(false);
+  const [isExample, setIsExample] = useState(false); // true while a pre-written sample result is on screen
 
   const TONES = ["Formal", "Casual", "Friendly", "Urgent", "Firm"];
 
@@ -222,25 +229,29 @@ function ToolPanel({ tool, userPlan, onUse, session, blocked, limitPanel }) {
   useEffect(() => {
     if (!session) return;
     (async () => {
-      const { data } = await supabase
-        .from("chat_history")
-        .select("id, input, output, created_at")
-        .eq("user_id", session.user.id)
-        .eq("tool_id", tool.id)
-        .order("created_at", { ascending: false })
-        .limit(10);
-      setHistory(data || []);
+      try {
+        const { data } = await supabase
+          .from("chat_history")
+          .select("id, input, output, created_at")
+          .eq("user_id", session.user.id)
+          .eq("tool_id", tool.id)
+          .order("created_at", { ascending: false })
+          .limit(10);
+        setHistory(data || []);
+      } catch { /* history is optional — never break the tool if it can't load */ }
     })();
   }, [session, tool.id]);
 
   const saveToHistory = async (savedInput, savedOutput) => {
     if (!session) return;
-    const { data } = await supabase
-      .from("chat_history")
-      .insert({ user_id: session.user.id, tool_id: tool.id, input: savedInput, output: savedOutput })
-      .select("id, input, output, created_at")
-      .single();
-    if (data) setHistory(prev => [data, ...prev].slice(0, 10));
+    try {
+      const { data } = await supabase
+        .from("chat_history")
+        .insert({ user_id: session.user.id, tool_id: tool.id, input: savedInput, output: savedOutput })
+        .select("id, input, output, created_at")
+        .single();
+      if (data) setHistory(prev => [data, ...prev].slice(0, 10));
+    } catch { /* saving history is best-effort — the answer is already on screen */ }
   };
 
   const systemPrompts = {
@@ -263,7 +274,11 @@ When comparing regimes or calculating tax for a given income, show the slab-by-s
 
 If a rate might have changed since your training data or you're unsure, say so explicitly rather than guessing, and recommend the person verify with a practicing CA or the official Income Tax e-filing portal before filing.`,
     email: "You are a senior Finance Manager writing professional business emails. Write clear, concise, effective finance emails with subject line, greeting, body, and sign-off.",
-    invoice: "You are an expert AP accountant. Extract invoice data and suggest GL codes precisely for a hospitality/services company.",
+    invoice: `You are an expert Indian accounts-payable accountant. Extract the invoice details, check them, and suggest GL coding for a typical small or mid-sized Indian business.
+
+Check and report on: (1) arithmetic — line totals, taxable value, tax and invoice total; (2) GSTIN format for supplier and buyer; (3) place of supply vs the supplier's state (taken from the GSTIN state code): inter-state supplies need IGST, intra-state supplies need CGST + SGST — flag any mismatch and explain the input-credit impact; (4) whether the tax rate looks consistent with the SAC/HSN code; (5) missing mandatory fields or possible duplicates; (6) whether the expense covers a future period and should be treated as a prepayment; (7) whether TDS may apply.
+
+Format: EXTRACTED DETAILS, ISSUES FOUND (High / Medium / Check, most serious first), PASSED CHECKS, SUGGESTED GL CODING (say the account names are examples to map to the user's chart of accounts). Use plain text, no markdown symbols. Do not state tax rates unless you are sure they are current; say when something should be verified.`,
     gst_reco: `You are an expert Indian GST compliance analyst. You will be given two documents: a company's Purchase Register (their own record of purchase invoices) and their GSTR-2B (the auto-populated statement from the GST portal showing what vendors have actually reported).
 
 Your job is to reconcile the two and produce a clear, structured, audit-ready report with these sections:
@@ -281,8 +296,12 @@ Be precise with figures, use ₹ for amounts, and keep the tone professional and
     variance: "You are a CFO writing board-level variance analysis. Be precise, professional and insightful.",
     commentary: "You are a CFO writing professional financial reports for board members and investors. Use formal, confident, authoritative language.",
     cashflow: "You are a treasury manager and cash flow expert. Create realistic, detailed forecasts with practical recommendations for Indian businesses.",
-    fraud: "You are a forensic accountant. Analyze transactions for fraud red flags — duplicates, ghost vendors, split invoices, round numbers just below approval thresholds.",
-    contract: "You are a contract review specialist with finance expertise. Extract key financial terms, payment conditions, penalties, and flag risky or one-sided clauses in plain English.",
+    fraud: `You are a forensic accountant reviewing a list of payments. Look for: exact or near duplicates; split payments (same vendor, same or nearby dates, amounts that together cross an approval limit); amounts clustered just below a stated approval threshold; the same recurring amount paid more than once in a period; payments to the same vendor under different descriptions; unusual approvers or missing approvals; and round-number patterns.
+
+If the document states an approval policy, use it. Report findings grouped as HIGH RISK, MEDIUM RISK and NO ISSUE NOTED, cite the exact dates, vendors and amounts, say what to verify for each, and finish with SUGGESTED NEXT STEPS. Flag patterns for review — do not accuse anyone of fraud. Use plain text, no markdown symbols.`,
+    contract: `You are a contract review specialist with finance expertise. Review the contract for a business reader.
+
+Report: KEY FINANCIAL TERMS (fees, payment terms, term, penalties, caps); then risky or one-sided clauses grouped as HIGH RISK, MEDIUM RISK and LOWER RISK. For each, cite the clause, explain in plain English why it matters (with a rupee example when the numbers allow), and suggest what to negotiate. Note any important protections that are NOT in the document (for example service levels, data protection, termination for cause). Include notice and renewal dates worth diarising. Use plain text, no markdown symbols. End by saying this is a screen, not legal advice.`,
   };
 
   const placeholders = {
@@ -346,6 +365,7 @@ Be precise with figures, use ₹ for amounts, and keep the tone professional and
   const run = async () => {
     const hasMultiFiles = tool.fileSlots && Object.keys(files).length > 0;
     if ((!input.trim() && !file && !hasMultiFiles) || loading || blocked) return;
+    setIsExample(false);
     setLoading(true);
     onUse();
     setResult("");
@@ -407,6 +427,33 @@ The FIRST variant must be written strictly in the "${tone}" tone the user asked 
     }
   };
 
+  // ----- samples: example questions, sample files, pre-written example results -----
+  const sampleQueries = SAMPLE_QUERIES[tool.id] || [];
+  const sampleFile = SAMPLE_FILES[tool.id];
+  const exampleResult = EXAMPLE_RESULTS[tool.id];
+  const toFileState = (f) => ({
+    name: f.name, mediaType: "application/pdf", data: f.data,
+    sizeMB: (f.data.length * 0.75 / (1024 * 1024)).toFixed(2),
+  });
+  const loadSampleFiles = () => {
+    setFileError(""); setIsExample(false); setResult(""); setVariants(null);
+    if (tool.fileSlots) {
+      const next = {};
+      for (const slot of tool.fileSlots) if (sampleFile?.[slot]) next[slot] = toFileState(sampleFile[slot]);
+      setFiles(next);
+    } else if (sampleFile) {
+      setFile(toFileState(sampleFile));
+    }
+  };
+  const showExampleResult = () => {
+    if (!exampleResult) return;
+    setFileError("");
+    if (exampleResult.variants) { setVariants(exampleResult.variants); setActiveVariant(0); setResult(""); }
+    else { setVariants(null); setResult(exampleResult); }
+    setIsExample(true);
+  };
+
+
   // Out of queries: show the limit screen, but never hide an answer the user just received
   if (blocked && !loading && !result && !variants) return limitPanel;
 
@@ -431,6 +478,7 @@ The FIRST variant must be written strictly in the "${tone}" tone the user asked 
           {history.map(h => (
             <div key={h.id} onClick={() => {
               setInput(h.input || "");
+              setIsExample(false);
               setShowHistory(false);
               try {
                 const parsed = JSON.parse(h.output);
@@ -446,6 +494,43 @@ The FIRST variant must be written strictly in the "${tone}" tone the user asked 
               <div style={{ color: C.dim, fontSize: 10, marginTop: 2 }}>{new Date(h.created_at).toLocaleString()}</div>
             </div>
           ))}
+        </div>
+      )}
+
+      {sampleQueries.length > 0 && (
+        <div>
+          <div style={{ fontSize: 11, color: C.greenLight, fontWeight: 700, marginBottom: 8 }}>
+            ✨ Try an example <span style={{ color: C.dim, fontWeight: 500 }}>· click to fill the box, then run it (uses 1 query)</span>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {sampleQueries.map((q, i) => (
+              <button key={i} onClick={() => setInput(q)} style={{
+                textAlign: "left", padding: "8px 12px", borderRadius: 8, cursor: "pointer",
+                border: `1px solid ${C.border}`, background: `${C.accent}0d`, color: C.text,
+                fontSize: 12, lineHeight: 1.4,
+              }}>{q.length > 140 ? q.slice(0, 140) + "…" : q}</button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {(sampleFile || exampleResult) && (
+        <div style={{ background: `${C.green}0d`, border: `1px solid ${C.green}40`, borderRadius: 10, padding: "12px 14px" }}>
+          <div style={{ fontSize: 12, color: C.greenLight, fontWeight: 700, marginBottom: 4 }}>✨ New here? Try it with sample data</div>
+          <div style={{ fontSize: 11.5, color: C.muted, lineHeight: 1.5, marginBottom: 10 }}>{SAMPLE_BLURBS[tool.id]}</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {sampleFile && (
+              <button onClick={loadSampleFiles} style={{ padding: "7px 14px", borderRadius: 8, border: `1px solid ${C.green}`, background: "transparent", color: C.greenLight, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
+                📎 Load sample {tool.fileSlots ? "files" : "file"}
+              </button>
+            )}
+            {exampleResult && (
+              <button onClick={showExampleResult} style={{ padding: "7px 14px", borderRadius: 8, border: `1px solid ${C.border}`, background: "transparent", color: C.accentLight, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
+                👁 See an example result <span style={{ color: C.dim, fontWeight: 500 }}>(free)</span>
+              </button>
+            )}
+          </div>
+          {sampleFile && <div style={{ fontSize: 10.5, color: C.dim, marginTop: 8 }}>Loading a sample fills the upload box. Press the main button to analyse it (uses 1 query).</div>}
         </div>
       )}
 
@@ -524,6 +609,11 @@ The FIRST variant must be written strictly in the "${tone}" tone the user asked 
       }}>{loading ? "Working..." : `${tool.icon} ${tool.name}`}</button>
       {loading && <Spinner label={tool.id === "email" ? "Drafting a few approaches..." : "AI is thinking..."} />}
 
+      {isExample && (result || variants) && (
+        <div style={{ fontSize: 11.5, color: C.amber, background: `${C.amber}14`, border: `1px solid ${C.amber}40`, borderRadius: 8, padding: "8px 12px" }}>
+          📋 Sample result — pre-written from the fictional sample data, no query used.{sampleFile ? " Load the sample file and run it to see a live result." : " Describe your own situation and run it to get a live draft."}
+        </div>
+      )}
       {variants && (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -562,6 +652,152 @@ The FIRST variant must be written strictly in the "${tone}" tone the user asked 
 }
 
 // ── PRICING / UPGRADE VIEW ────────────────────────────────────
+// ---------- My History: every saved search, across all tools ----------
+function HistoryEntryBody({ row }) {
+  let variants = null;
+  try { const parsed = JSON.parse(row.output); if (Array.isArray(parsed)) variants = parsed; } catch { /* plain text answer */ }
+  const pre = { color: C.text, fontSize: 13, whiteSpace: "pre-wrap", lineHeight: 1.7, margin: 0, fontFamily: "inherit" };
+  if (variants) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {variants.map((v, i) => (
+          <div key={i} style={{ borderTop: i ? `1px solid ${C.border}` : "none", paddingTop: i ? 12 : 0 }}>
+            <div style={{ fontSize: 11, color: C.accentLight, fontWeight: 700, marginBottom: 4 }}>{v.label}</div>
+            {v.subject && <div style={{ fontSize: 12, color: C.muted, marginBottom: 6 }}><strong style={{ color: C.text }}>Subject:</strong> {v.subject}</div>}
+            <pre style={pre}>{v.body}</pre>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return <pre style={pre}>{row.output}</pre>;
+}
+
+function HistoryView({ session, onOpenTool }) {
+  const [rows, setRows] = useState(null); // null = still loading
+  const [loadError, setLoadError] = useState(false);
+  const [query, setQuery] = useState("");
+  const [toolFilter, setToolFilter] = useState("all");
+  const [openId, setOpenId] = useState(null);
+  const [confirmId, setConfirmId] = useState(null);
+  const [copiedId, setCopiedId] = useState(null);
+  const [deleteError, setDeleteError] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const { data, error } = await withTimeout(
+          supabase.from("chat_history")
+            .select("id, tool_id, input, output, created_at")
+            .eq("user_id", session.user.id)
+            .order("created_at", { ascending: false })
+            .limit(200), 8000);
+        if (error) throw error;
+        setRows(data || []);
+      } catch {
+        setLoadError(true);
+        setRows([]);
+      }
+    })();
+  }, [session]);
+
+  const toolMeta = (id) => TOOLS.find(t => t.id === id) || { icon: "💬", name: id };
+
+  const remove = async (id) => {
+    setDeleteError(false);
+    try {
+      const { error } = await supabase.from("chat_history").delete().eq("id", id);
+      if (error) throw error;
+      setRows(r => r.filter(x => x.id !== id));
+      setConfirmId(null);
+      if (openId === id) setOpenId(null);
+    } catch { setDeleteError(true); }
+  };
+
+  const copyAnswer = async (row) => {
+    let text = row.output || "";
+    try {
+      const parsed = JSON.parse(row.output);
+      if (Array.isArray(parsed)) text = parsed.map(v => `${v.label}\n${v.subject ? `Subject: ${v.subject}\n` : ""}${v.body}`).join("\n\n---\n\n");
+    } catch { /* plain text */ }
+    try { await navigator.clipboard.writeText(text); setCopiedId(row.id); setTimeout(() => setCopiedId(null), 1500); } catch { /* clipboard blocked */ }
+  };
+
+  if (rows === null) {
+    return <div style={{ padding: 40, display: "flex", justifyContent: "center" }}><Spinner label="Loading your history..." /></div>;
+  }
+
+  const toolsPresent = [...new Set(rows.map(r => r.tool_id))];
+  const q = query.trim().toLowerCase();
+  const shown = rows.filter(r =>
+    (toolFilter === "all" || r.tool_id === toolFilter) &&
+    (!q || (r.input || "").toLowerCase().includes(q) || (r.output || "").toLowerCase().includes(q)));
+
+  const control = { padding: "9px 12px", borderRadius: 8, border: `1px solid ${C.border}`, background: C.card, color: C.text, fontSize: 12, outline: "none" };
+  const smallBtn = (color) => ({ padding: "6px 12px", borderRadius: 7, border: `1px solid ${color}`, background: "transparent", color, fontSize: 11, fontWeight: 700, cursor: "pointer" });
+
+  return (
+    <div style={{ padding: 20, display: "flex", flexDirection: "column", gap: 14, height: "100%", overflowY: "auto" }}>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search your questions and answers..."
+          style={{ ...control, flex: 1, minWidth: 200 }} />
+        <select value={toolFilter} onChange={e => setToolFilter(e.target.value)} style={control}>
+          <option value="all">All tools</option>
+          {toolsPresent.map(id => <option key={id} value={id}>{toolMeta(id).name}</option>)}
+        </select>
+        <span style={{ fontSize: 11, color: C.muted }}>{shown.length} of {rows.length} saved</span>
+      </div>
+
+      {loadError && <div style={{ fontSize: 12, color: C.amber }}>We couldn't load your history right now. Please try again shortly.</div>}
+      {deleteError && <div style={{ fontSize: 12, color: C.red }}>Couldn't delete that entry — please try again.</div>}
+
+      {!loadError && rows.length === 0 && (
+        <div style={{ textAlign: "center", color: C.muted, fontSize: 13, padding: 40 }}>
+          Nothing saved yet. Ask a question in any tool and it will show up here.
+        </div>
+      )}
+      {rows.length > 0 && shown.length === 0 && (
+        <div style={{ textAlign: "center", color: C.muted, fontSize: 13, padding: 30 }}>No saved searches match that.</div>
+      )}
+
+      {shown.map(r => {
+        const meta = toolMeta(r.tool_id);
+        const open = openId === r.id;
+        return (
+          <div key={r.id} style={{ background: C.card, border: `1px solid ${open ? C.accent : C.border}`, borderRadius: 10 }}>
+            <div onClick={() => setOpenId(open ? null : r.id)} style={{ padding: "10px 14px", cursor: "pointer", display: "flex", gap: 10, alignItems: "center" }}>
+              <span style={{ fontSize: 18 }}>{meta.icon}</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 12.5, color: C.text, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.input || "(no input)"}</div>
+                <div style={{ fontSize: 10.5, color: C.dim, marginTop: 2 }}>{meta.name} · {new Date(r.created_at).toLocaleString()}</div>
+              </div>
+              <span style={{ fontSize: 11, color: C.muted }}>{open ? "▲" : "▼"}</span>
+            </div>
+            {open && (
+              <div style={{ padding: "4px 14px 14px", borderTop: `1px solid ${C.border}` }}>
+                <div style={{ fontSize: 11, color: C.muted, margin: "10px 0 4px" }}>Your question</div>
+                <pre style={{ color: C.text, fontSize: 12.5, whiteSpace: "pre-wrap", margin: "0 0 12px", fontFamily: "inherit" }}>{r.input || "(no input)"}</pre>
+                <div style={{ fontSize: 11, color: C.muted, marginBottom: 6 }}>Answer</div>
+                <HistoryEntryBody row={r} />
+                <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
+                  <button onClick={() => copyAnswer(r)} style={smallBtn(C.green)}>{copiedId === r.id ? "✓ Copied" : "Copy answer"}</button>
+                  <button onClick={() => onOpenTool(r.tool_id)} style={smallBtn(C.accentLight)}>Open {meta.name.replace(/^Get (Your )?/, "")}</button>
+                  {confirmId === r.id
+                    ? <>
+                        <button onClick={() => remove(r.id)} style={smallBtn(C.red)}>Yes, delete</button>
+                        <button onClick={() => setConfirmId(null)} style={smallBtn(C.muted)}>Cancel</button>
+                      </>
+                    : <button onClick={() => setConfirmId(r.id)} style={smallBtn(C.red)}>Delete</button>}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function PricingView({ userPlan, onSelectPlan }) {
   return (
     <div style={{ padding: 24, overflowY: "auto", height: "100%" }}>
@@ -632,6 +868,7 @@ export default function FinanceAIApp() {
   const [session, setSession] = useState(undefined); // undefined = checking, null = logged out
   const [profileReady, setProfileReady] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
+  const [accountError, setAccountError] = useState(false); // true when Supabase couldn't be reached
   const isGuest = session === null;
 
   const todayKey = new Date().toDateString();
@@ -639,7 +876,9 @@ export default function FinanceAIApp() {
 
   // Watch auth state
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    withTimeout(supabase.auth.getSession(), 6000)
+      .then(({ data }) => setSession(data.session))
+      .catch(() => { setSession(null); setAccountError(true); }); // can't reach auth → continue as guest
     const { data: listener } = supabase.auth.onAuthStateChange((_event, newSession) => {
       setSession(newSession);
       if (!newSession) {
@@ -665,21 +904,21 @@ export default function FinanceAIApp() {
       return;
     }
     (async () => {
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("plan")
-        .eq("id", session.user.id)
-        .single();
-      if (profile) setUserPlan(profile.plan);
+      try {
+        setAccountError(false);
+        const { data: profile } = await withTimeout(
+          supabase.from("profiles").select("plan").eq("id", session.user.id).single(), 8000);
+        if (profile) setUserPlan(profile.plan);
 
-      const { data: usageRow } = await supabase
-        .from("usage")
-        .select("count")
-        .eq("user_id", session.user.id)
-        .eq("date", todayISO)
-        .single();
-      setUsage(prev => ({ ...prev, [todayKey]: usageRow?.count || 0 }));
-      setProfileReady(true);
+        const { data: usageRow } = await withTimeout(
+          supabase.from("usage").select("count").eq("user_id", session.user.id).eq("date", todayISO).single(), 8000);
+        setUsage(prev => ({ ...prev, [todayKey]: usageRow?.count || 0 }));
+      } catch {
+        // Supabase unreachable (paused project, outage, bad network): open the app anyway on the free plan
+        setAccountError(true);
+      } finally {
+        setProfileReady(true); // always leave the loading screen
+      }
     })();
   }, [session]);
 
@@ -717,6 +956,11 @@ export default function FinanceAIApp() {
   const isLocked = (t) => !hasAccess(userPlan, t.minPlan) || (isGuest && !GUEST_TOOLS.includes(t.id));
 
   const renderMain = () => {
+    if (active === "history") {
+      return session
+        ? <HistoryView key={session.user.id} session={session} onOpenTool={setActive} />
+        : <GuestGatePanel tool={{ icon: "🕘", name: "My History" }} onLogin={() => setShowAuth(true)} />;
+    }
     if (active === "pricing") {
       return <PricingView userPlan={userPlan} onSelectPlan={(p) => { updatePlan(p); }} />;
     }
@@ -818,6 +1062,11 @@ export default function FinanceAIApp() {
         </nav>
 
         <div style={{ padding: "10px 8px", borderTop: `1px solid ${C.border}` }}>
+          <button onClick={() => setActive("history")} style={{
+            width: "100%", padding: "9px 12px", borderRadius: 8, border: `1px solid ${C.accent}`,
+            background: active === "history" ? `${C.accent}22` : "transparent", color: C.accentLight,
+            cursor: "pointer", fontSize: 12, fontWeight: 700, marginBottom: 8
+          }}>🕘 My History</button>
           <button onClick={() => setActive("pricing")} style={{
             width: "100%", padding: "9px 12px", borderRadius: 8, border: `1px solid ${C.green}`,
             background: active === "pricing" ? `${C.green}22` : "transparent", color: C.greenLight,
@@ -844,10 +1093,10 @@ export default function FinanceAIApp() {
       {/* MAIN */}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
         <div style={{ padding: "14px 24px", borderBottom: `1px solid ${C.border}`, display: "flex", alignItems: "center", gap: 12, background: C.surface }}>
-          <span style={{ fontSize: 20 }}>{active === "pricing" ? "💳" : activeTool?.icon}</span>
+          <span style={{ fontSize: 20 }}>{active === "pricing" ? "💳" : active === "history" ? "🕘" : activeTool?.icon}</span>
           <div>
-            <div style={{ fontWeight: 700, fontSize: 15 }}>{active === "pricing" ? "Plans & Pricing" : activeTool?.name}</div>
-            <div style={{ fontSize: 11, color: C.muted }}>{active === "pricing" ? "Compare plans and switch anytime" : activeTool?.desc}</div>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>{active === "pricing" ? "Plans & Pricing" : active === "history" ? "My History" : activeTool?.name}</div>
+            <div style={{ fontSize: 11, color: C.muted }}>{active === "pricing" ? "Compare plans and switch anytime" : active === "history" ? "Everything you've asked, across all tools" : activeTool?.desc}</div>
           </div>
           <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 6, background: `${PLANS[userPlan].color}18`, border: `1px solid ${PLANS[userPlan].color}40`, padding: "4px 10px", borderRadius: 16 }}>
@@ -857,7 +1106,12 @@ export default function FinanceAIApp() {
           </div>
         </div>
 
-        {active !== "pricing" && <UsageBar userPlan={userPlan} used={usedToday} limit={dailyLimit} isGuest={isGuest} onLogin={() => setShowAuth(true)} />}
+        {accountError && (
+          <div style={{ padding: "8px 24px", background: `${C.amber}18`, borderBottom: `1px solid ${C.amber}40`, color: C.amber, fontSize: 12 }}>
+            We couldn't reach your account right now, so your plan and history may not show. You can keep using the free tools — please try again shortly.
+          </div>
+        )}
+        {active !== "pricing" && active !== "history" && <UsageBar userPlan={userPlan} used={usedToday} limit={dailyLimit} isGuest={isGuest} onLogin={() => setShowAuth(true)} />}
 
         <div style={{ flex: 1, overflow: "hidden" }}>
           {renderMain()}
