@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import { supabase } from "./supabaseClient";
 import Auth from "./Auth";
 import { C } from "./theme";
@@ -230,9 +230,9 @@ function ToolPanel({ tool, userPlan, onUse, session, blocked, limitPanel, initia
       const { data } = await supabase
         .from("chat_history")
         .insert({ user_id: session.user.id, tool_id: tool.id, input: savedInput, output: savedOutput })
-        .select("id, input, output, created_at")
+        .select("id, tool_id, input, output, created_at")
         .single();
-      if (data && onSaved) onSaved(data);
+      if (data && onSaved) onSaved({ ...data, tool_id: data.tool_id || tool.id });
     } catch { /* saving history is best-effort — the answer is already on screen */ }
   };
 
@@ -652,7 +652,7 @@ function HistoryView({ session, onOpenEntry, onDeleted }) {
     })();
   }, [session]);
 
-  const toolMeta = (id) => TOOLS.find(t => t.id === id) || { icon: "💬", name: id };
+  const toolMeta = (id) => TOOLS.find(t => t.id === id) || { icon: "💬", name: String(id || "Saved search") };
 
   const remove = async (id) => {
     setDeleteError(false);
@@ -829,11 +829,11 @@ const timeAgo = (iso) => {
   if (mins < 1440) return `${Math.floor(mins / 60)}h ago`;
   return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 };
-const toolMetaFor = (id) => TOOLS.find(t => t.id === id) || { icon: "💬", name: id };
-const shortToolName = (name) => name.replace(/^Get (Your )?/, "");
+const toolMetaFor = (id) => TOOLS.find(t => t.id === id) || { icon: "💬", name: String(id || "Saved search") };
+const shortToolName = (name) => String(name || "").replace(/^Get (Your )?/, "");
 // File tools save their input as "[File: name] question" — show something readable
 const historyTitle = (row) => {
-  const m = (row.input || "").match(/^\[(.*?)\]\s*(.*)$/s);
+  const m = String(row.input || "").match(/^\[(.*?)\]\s*(.*)$/s);
   if (!m) return row.input || "(no input)";
   return m[2].trim() || `📎 ${m[1].replace(/^File:\s*/, "")}`;
 };
@@ -903,7 +903,28 @@ function RecentSidebar({ session, recent, loaded, activeId, onOpen, onViewAll, o
   );
 }
 
-export default function FinanceAIApp() {
+class ErrorBoundary extends React.Component {
+  constructor(props) { super(props); this.state = { failed: false }; }
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error) { console.error("AIRupee render error:", error); }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: C.bg, color: C.text, fontFamily: "'Inter','DM Sans',system-ui,sans-serif", padding: 24, textAlign: "center" }}>
+        <div style={{ maxWidth: 380 }}>
+          <div style={{ fontSize: 40, marginBottom: 12 }}>⚠️</div>
+          <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>Something went wrong</div>
+          <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, marginBottom: 18 }}>
+            The page hit an unexpected error. Your saved history is safe. Reload to continue.
+          </div>
+          <button onClick={() => window.location.reload()} style={{ padding: "10px 22px", borderRadius: 10, border: "none", background: C.accent, color: "white", fontWeight: 700, cursor: "pointer", fontSize: 13 }}>Reload the page</button>
+        </div>
+      </div>
+    );
+  }
+}
+
+function FinanceAIApp() {
   const [active, setActive] = useState("chat");
   const [userPlan, setUserPlan] = useState("free");
   const [usage, setUsage] = useState({});
@@ -1183,4 +1204,8 @@ export default function FinanceAIApp() {
       </div>
     </div>
   );
+}
+
+export default function App() {
+  return <ErrorBoundary><FinanceAIApp /></ErrorBoundary>;
 }
