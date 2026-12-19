@@ -19,18 +19,10 @@ if (typeof document !== "undefined" && !document.getElementById("airupee-base-st
 const PLANS = {
   free: { id: "free", name: "FREE", color: C.muted, model: "Gemini Flash", queriesPerDay: 4 },
   payonce: { id: "payonce", name: "PAY-ONCE", color: C.pink, model: "Gemini Flash", queriesPerDay: "1 task" },
-  starter: { id: "starter", name: "STARTER", color: C.blue, model: "Gemini Flash", queriesPerDay: 30 },
+  starter: { id: "starter", name: "STARTER", color: C.blue, model: "Gemini Flash", queriesPerDay: 10 },
   pro: { id: "pro", name: "PRO", color: C.green, model: "Claude Sonnet", queriesPerDay: "Unlimited" },
   firm: { id: "firm", name: "CA FIRM", color: C.purple, model: "Claude Sonnet", queriesPerDay: "Unlimited" },
 };
-
-const planCards = [
-  { ...PLANS.free, price: "₹0", period: "forever", icon: "🆓", desc: "Try it out", tools: 3, badge: null },
-  { ...PLANS.payonce, price: "₹49", period: "/task", icon: "🎫", desc: "No commitment", tools: 10, badge: null },
-  { ...PLANS.starter, price: "₹99", period: "/month", icon: "⚡", desc: "Individuals", tools: 5, badge: null },
-  { ...PLANS.pro, price: "₹199", period: "/month", icon: "🚀", desc: "Finance professionals", tools: 10, badge: "MOST POPULAR" },
-  { ...PLANS.firm, price: "₹2,999", period: "/month", icon: "🏢", desc: "CA firms & teams", tools: 10, badge: "10 USERS" },
-];
 
 // ── TOOLS — outcome-based naming ─────────────────────────────────
 const TOOLS = [
@@ -145,25 +137,14 @@ const Spinner = ({ label = "AI is thinking..." }) => (
   </div>
 );
 
-const LockedPanel = ({ tool, onUpgrade }) => {
-  const requiredPlanCard = planCards.find(p => p.id === tool.minPlan);
+const LockedPanel = ({ tool }) => {
+  const plan = PLANS[tool.minPlan];
   return (
     <div style={{ padding: 40, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", textAlign: "center" }}>
       <div style={{ fontSize: 48, marginBottom: 16, opacity: 0.5 }}>🔒</div>
-      <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>{tool.name} is a {requiredPlanCard?.name} feature</div>
-      <div style={{ fontSize: 13, color: C.muted, marginBottom: 24, maxWidth: 360 }}>
-        Upgrade to {requiredPlanCard?.name} ({requiredPlanCard?.price}{requiredPlanCard?.period}) to unlock this tool, or buy a single ₹49 task pack.
-      </div>
-      <div style={{ display: "flex", gap: 10 }}>
-        <button onClick={() => onUpgrade(tool.minPlan)} style={{
-          padding: "10px 22px", borderRadius: 10, border: "none",
-          background: `linear-gradient(135deg, ${requiredPlanCard?.color}, ${requiredPlanCard?.color}cc)`,
-          color: "white", fontWeight: 700, cursor: "pointer", fontSize: 13
-        }}>Upgrade to {requiredPlanCard?.name} →</button>
-        <button onClick={() => onUpgrade("payonce")} style={{
-          padding: "10px 22px", borderRadius: 10, border: `1px solid ${C.pink}`,
-          background: "transparent", color: C.pink, fontWeight: 700, cursor: "pointer", fontSize: 13
-        }}>Try once — ₹49</button>
+      <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>{tool.name}</div>
+      <div style={{ fontSize: 13, color: C.muted, maxWidth: 380, lineHeight: 1.6 }}>
+        This tool isn't included in your current plan. It's available on {plan?.name} accounts and above.
       </div>
     </div>
   );
@@ -174,7 +155,7 @@ const GuestGatePanel = ({ tool, onLogin }) => (
     <div style={{ fontSize: 48, marginBottom: 16 }}>{tool.icon}</div>
     <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>{tool.name}</div>
     <div style={{ fontSize: 13, color: C.muted, marginBottom: 24, maxWidth: 380 }}>
-      This tool is available with a free account. Sign up in seconds to unlock it, get 4 queries a day, and keep your history.
+      This tool is available with a free account. Sign up in seconds to unlock it, get {PLANS.starter.queriesPerDay} queries a day, and keep your history.
     </div>
     <button onClick={onLogin} style={{
       padding: "10px 22px", borderRadius: 10, border: "none",
@@ -190,7 +171,7 @@ const UsageBar = ({ userPlan, used, limit, isGuest, onLogin }) => {
   return (
     <div style={{ padding: "10px 24px", background: C.surface, borderBottom: `1px solid ${C.border}`, display: "flex", alignItems: "center", gap: 12 }}>
       <span style={{ fontSize: 11, color: C.muted, whiteSpace: "nowrap" }}>{used}/{limit} queries today{isGuest ? " (guest)" : ""}</span>
-      {isGuest && <span onClick={onLogin} style={{ fontSize: 11, color: C.accentLight, cursor: "pointer", fontWeight: 700, whiteSpace: "nowrap" }}>Sign up free for 4/day →</span>}
+      {isGuest && <span onClick={onLogin} style={{ fontSize: 11, color: C.accentLight, cursor: "pointer", fontWeight: 700, whiteSpace: "nowrap" }}>Sign up free for {PLANS.starter.queriesPerDay}/day →</span>}
       <div style={{ flex: 1, height: 5, background: C.border, borderRadius: 3, maxWidth: 200 }}>
         <div style={{ height: "100%", width: `${pct}%`, background: pct > 80 ? C.red : C.accent, borderRadius: 3, transition: "width 0.3s" }} />
       </div>
@@ -750,68 +731,6 @@ function HistoryView({ session, onOpenEntry, onDeleted }) {
   );
 }
 
-function PricingView({ userPlan, onSelectPlan }) {
-  return (
-    <div style={{ padding: 24, overflowY: "auto", height: "100%" }}>
-      <div style={{ textAlign: "center", marginBottom: 28 }}>
-        <div style={{ fontSize: 20, fontWeight: 800, marginBottom: 6 }}>Choose Your Plan</div>
-        <div style={{ fontSize: 13, color: C.muted }}>Free & Starter run on Gemini Flash · Pro & Firm run on Claude Sonnet for deeper reasoning</div>
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 14 }}>
-        {planCards.map(plan => (
-          <div key={plan.id} onClick={() => onSelectPlan(plan.id)} style={{
-            background: userPlan === plan.id ? C.cardHover : C.card,
-            border: `2px solid ${userPlan === plan.id ? plan.color : C.border}`,
-            borderRadius: 14, padding: 18, cursor: "pointer", position: "relative", transition: "all 0.2s"
-          }}>
-            {plan.badge && <div style={{ position: "absolute", top: -9, left: "50%", transform: "translateX(-50%)", background: plan.color, color: "white", fontSize: 8, fontWeight: 800, padding: "3px 10px", borderRadius: 10, whiteSpace: "nowrap" }}>{plan.badge}</div>}
-            <div style={{ fontSize: 24, marginBottom: 6 }}>{plan.icon}</div>
-            <div style={{ fontSize: 10, fontWeight: 800, color: plan.color, letterSpacing: 1 }}>{plan.name}</div>
-            <div style={{ fontSize: 11, color: C.muted, marginBottom: 10 }}>{plan.desc}</div>
-            <div style={{ marginBottom: 10 }}>
-              <span style={{ fontSize: 24, fontWeight: 900, color: plan.color }}>{plan.price}</span>
-              <span style={{ fontSize: 11, color: C.muted }}>{plan.period}</span>
-            </div>
-            <div style={{ fontSize: 10, color: C.muted, marginBottom: 3 }}>🛠️ {plan.id === "payonce" ? TOOLS.length : TOOLS.filter(t => planRank[plan.id] >= planRank[t.minPlan]).length}/{TOOLS.length} tools</div>
-            <div style={{ fontSize: 10, color: C.muted, marginBottom: 3 }}>⚡ {plan.queriesPerDay} {typeof plan.queriesPerDay === "number" ? "queries/day" : ""}</div>
-            <div style={{ fontSize: 10, color: C.dim }}>🤖 {plan.model}</div>
-            {userPlan === plan.id && <div style={{ marginTop: 10, fontSize: 11, color: plan.color, fontWeight: 700 }}>✓ Current Plan</div>}
-          </div>
-        ))}
-      </div>
-
-      {/* Tool access grid */}
-      <div style={{ marginTop: 32 }}>
-        <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 14 }}>What Each Plan Unlocks</div>
-        <div style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 600 }}>
-            <thead>
-              <tr style={{ background: C.surface }}>
-                <th style={{ padding: "10px 12px", textAlign: "left", fontSize: 11, color: C.muted }}>Tool</th>
-                {planCards.filter(p => p.id !== "payonce").map(p => (
-                  <th key={p.id} style={{ padding: "10px 12px", textAlign: "center", fontSize: 11, color: p.color }}>{p.icon} {p.name}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {TOOLS.map((tool, i) => (
-                <tr key={tool.id} style={{ borderBottom: `1px solid ${C.border}`, background: i % 2 === 0 ? "transparent" : `${C.surface}40` }}>
-                  <td style={{ padding: "10px 12px", fontSize: 12, color: C.text }}>{tool.icon} {tool.name}</td>
-                  {["free", "starter", "pro", "firm"].map(pid => (
-                    <td key={pid} style={{ padding: "10px 12px", textAlign: "center", fontSize: 14 }}>
-                      {hasAccess(pid, tool.minPlan) ? <span style={{ color: C.green }}>✅</span> : <span style={{ color: C.dim }}>❌</span>}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ── MAIN APP ──────────────────────────────────────────────────
 // ---------- Sidebar history (sits under the tool menu) ----------
 const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -938,7 +857,8 @@ function FinanceAIApp() {
   const isGuest = session === null;
 
   const todayKey = new Date().toDateString();
-  const todayISO = new Date().toISOString().slice(0, 10);
+  const _d = new Date();
+  const todayISO = `${_d.getFullYear()}-${String(_d.getMonth() + 1).padStart(2, "0")}-${String(_d.getDate()).padStart(2, "0")}`; // local date
 
   // Watch auth state
   useEffect(() => {
@@ -1012,7 +932,7 @@ function FinanceAIApp() {
 
   const dailyLimit = isGuest
     ? GUEST_DAILY_LIMIT
-    : userPlan === "free" ? 4 : userPlan === "starter" ? 30 : "Unlimited";
+    : userPlan === "free" || userPlan === "starter" ? PLANS[userPlan].queriesPerDay : "Unlimited"; // numbers live in PLANS above
   const usedToday = usage[todayKey] || 0;
 
   const recordUsage = async () => {
@@ -1025,14 +945,6 @@ function FinanceAIApp() {
       );
     } else {
       writeGuestUsage({ [todayKey]: newCount }); // only today's count is kept
-    }
-  };
-
-  const updatePlan = async (p) => {
-    if (!session) { setShowAuth(true); return; }
-    setUserPlan(p);
-    if (session) {
-      await supabase.from("profiles").update({ plan: p }).eq("id", session.user.id);
     }
   };
 
@@ -1049,22 +961,19 @@ function FinanceAIApp() {
         ? <HistoryView key={session.user.id} session={session} onOpenEntry={openEntry} onDeleted={removeRecent} />
         : <GuestGatePanel tool={{ icon: "🕘", name: "My History" }} onLogin={() => setShowAuth(true)} />;
     }
-    if (active === "pricing") {
-      return <PricingView userPlan={userPlan} onSelectPlan={(p) => { updatePlan(p); }} />;
-    }
     if (!activeTool) return null;
     if (isGuest && !GUEST_TOOLS.includes(activeTool.id)) {
       return <GuestGatePanel tool={activeTool} onLogin={() => setShowAuth(true)} />;
     }
     if (!hasAccess(userPlan, activeTool.minPlan)) {
-      return <LockedPanel tool={activeTool} onUpgrade={(p) => updatePlan(p)} />;
+      return <LockedPanel tool={activeTool} />;
     }
     const limitPanel = !limitReached ? null : isGuest ? (
 <div style={{ padding: 40, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", textAlign: "center" }}>
           <div style={{ fontSize: 48, marginBottom: 16 }}>🎉</div>
           <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>You've used your {GUEST_DAILY_LIMIT} free guest queries today</div>
           <div style={{ fontSize: 13, color: C.muted, marginBottom: 24, maxWidth: 380 }}>
-            Create a free account to keep going — 4 queries a day, saved history, and access to the document tools.
+            Create a free account to keep going — {PLANS.starter.queriesPerDay} queries a day, saved history, and more tools.
           </div>
           <button onClick={() => setShowAuth(true)} style={{
             padding: "10px 22px", borderRadius: 10, border: "none",
@@ -1073,17 +982,13 @@ function FinanceAIApp() {
           }}>Create free account →</button>
         </div>
     ) : (
-<div style={{ padding: 40, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", textAlign: "center" }}>
-          <div style={{ fontSize: 48, marginBottom: 16 }}>⏳</div>
-          <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>You've used your {dailyLimit} free queries today</div>
-          <div style={{ fontSize: 13, color: C.muted, marginBottom: 24, maxWidth: 360 }}>
-            Upgrade to Pro for unlimited access, or grab a ₹49 single-task pack right now.
-          </div>
-          <div style={{ display: "flex", gap: 10 }}>
-            <button onClick={() => updatePlan("pro")} style={{ padding: "10px 22px", borderRadius: 10, border: "none", background: `linear-gradient(135deg, ${C.green}, #176b3a)`, color: "white", fontWeight: 700, cursor: "pointer", fontSize: 13 }}>Upgrade to Pro — ₹199/mo →</button>
-            <button onClick={() => updatePlan("payonce")} style={{ padding: "10px 22px", borderRadius: 10, border: `1px solid ${C.pink}`, background: "transparent", color: C.pink, fontWeight: 700, cursor: "pointer", fontSize: 13 }}>Buy 1 task — ₹49</button>
-          </div>
+      <div style={{ padding: 40, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", textAlign: "center" }}>
+        <div style={{ fontSize: 48, marginBottom: 16 }}>⏳</div>
+        <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>You've used your {dailyLimit} queries for today</div>
+        <div style={{ fontSize: 13, color: C.muted, maxWidth: 360, lineHeight: 1.6 }}>
+          Your daily limit resets at midnight. Your saved history is still available in the sidebar.
         </div>
+      </div>
     );
     return <ToolPanel key={`${activeTool.id}-${session?.user?.id || "guest"}-${entry?.id || "new"}`} tool={activeTool} userPlan={userPlan} onUse={recordUsage} session={session} blocked={limitReached} limitPanel={limitPanel} initial={entry && entry.tool_id === activeTool.id ? entry : null} onSaved={addRecent} />;
   };
@@ -1153,11 +1058,6 @@ function FinanceAIApp() {
           onOpen={openEntry} onViewAll={() => { setEntry(null); setActive("history"); }} onLogin={() => setShowAuth(true)} />
 
         <div style={{ padding: "8px", borderTop: `1px solid ${C.border}`, marginTop: "auto" }}>
-          <button onClick={() => setActive("pricing")} style={{
-            width: "100%", padding: "7px 12px", borderRadius: 8, border: `1px solid ${C.green}`,
-            background: active === "pricing" ? `${C.green}22` : "transparent", color: C.greenLight,
-            cursor: "pointer", fontSize: 12, fontWeight: 700, marginBottom: 6
-          }}>💳 Plans & Pricing</button>
           {session ? (
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span title={session.user.email} style={{ flex: 1, minWidth: 0, fontSize: 10.5, color: C.dim, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.user.email}</span>
@@ -1178,10 +1078,10 @@ function FinanceAIApp() {
       {/* MAIN */}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
         <div style={{ padding: "14px 24px", borderBottom: `1px solid ${C.border}`, display: "flex", alignItems: "center", gap: 12, background: C.surface }}>
-          <span style={{ fontSize: 20 }}>{active === "pricing" ? "💳" : active === "history" ? "🕘" : activeTool?.icon}</span>
+          <span style={{ fontSize: 20 }}>{active === "history" ? "🕘" : activeTool?.icon}</span>
           <div>
-            <div style={{ fontWeight: 700, fontSize: 15 }}>{active === "pricing" ? "Plans & Pricing" : active === "history" ? "My History" : activeTool?.name}</div>
-            <div style={{ fontSize: 11, color: C.muted }}>{active === "pricing" ? "Compare plans and switch anytime" : active === "history" ? "Everything you've asked, across all tools" : activeTool?.desc}</div>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>{active === "history" ? "My History" : activeTool?.name}</div>
+            <div style={{ fontSize: 11, color: C.muted }}>{active === "history" ? "Everything you've asked, across all tools" : activeTool?.desc}</div>
           </div>
           <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 6, background: `${PLANS[userPlan].color}18`, border: `1px solid ${PLANS[userPlan].color}40`, padding: "4px 10px", borderRadius: 16 }}>
@@ -1196,7 +1096,7 @@ function FinanceAIApp() {
             We couldn't reach your account right now, so your plan and history may not show. You can keep using the free tools — please try again shortly.
           </div>
         )}
-        {active !== "pricing" && active !== "history" && <UsageBar userPlan={userPlan} used={usedToday} limit={dailyLimit} isGuest={isGuest} onLogin={() => setShowAuth(true)} />}
+        {active !== "history" && <UsageBar userPlan={userPlan} used={usedToday} limit={dailyLimit} isGuest={isGuest} onLogin={() => setShowAuth(true)} />}
 
         <div style={{ flex: 1, overflow: "hidden" }}>
           {renderMain()}
